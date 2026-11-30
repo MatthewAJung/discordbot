@@ -8,10 +8,13 @@ import musicbot
 from pretty_help import PrettyHelp
 import datetime
 from datetime import datetime, timezone, timedelta
-import threading
+#import threading
 
 load_dotenv()
 TOKEN = os.getenv('DISCORD_TOKEN')
+GUILD_ID = int(os.getenv('GUILD_ID'))
+names = os.getenv('USER_IDS').split(',')
+dname = ['josh', 'jonathan', 'chris', 'ryan', 'matthew']
 
 intents = discord.Intents.all()
 intents.message_content = True
@@ -19,12 +22,14 @@ intents.members = True
 
 bot = commands.Bot(command_prefix='?',  intents=intents)
 
-names = ['giawsh', 'nuumbsicle', 'christ03', 'thesaltyspoon', 'cowthebilly']
-dname = ['josh', 'jonathan', 'chris', 'ryan', 'matthew']
+#names = ['giawsh', 'nuumbsicle', 'christ03', 'thesaltyspoon', 'cowthebilly']
+
 
 #menu = DefaultMenu('◀️', '▶️', '❌') # You can copy-paste any icons you want.
 bot.help_command = PrettyHelp(color=discord.Colour.green(), no_category = 'Commands') 
 
+
+# Open all cogs with specialized features
 
 @bot.event
 async def setup_hook():
@@ -35,29 +40,31 @@ async def setup_hook():
 
 @bot.event	
 async def on_ready():
-    
     print(f'Logged on as {bot.user}!')
 
-    
-    
-    # find a guild by name
+    # find my guild by id
+
     for g in bot.guilds:
-        if g.id == 585648966683590657:
+        if g.id == GUILD_ID:
             bot.anarchy = g
             bot.josh = discord.utils.get(bot.anarchy.text_channels, name='josh')
+
+
     #bot.guild = discord.utils.get(bot.guilds, id='yum gyubee')
     #await discord.utils.get(bot.guild.text_channels, name='general').send("ble")
     # make sure to check if it's found
-        # find a channel by name
 
 
 @bot.event
 async def on_message(message):
     await bot.process_commands(message)
-    if message.guild.id != 585648966683590657:
+    if message.guild.id != GUILD_ID:
         return
     if message.author == bot.user:
         return
+
+    # Send silly "easter egg" messages among friends
+    
     if (message.content.lower() == "Hey Nate how's life?".lower() or message.content.lower() == "Hey <@1291233117566275655> how's life?".lower()):
         await message.channel.send("I don’t know, it's alright\nI've been dealin’ with some things like every human being\nAnd really didn't sleep much last night")
     else:
@@ -66,7 +73,8 @@ async def on_message(message):
         for hi in hi_sayings:
             if message.content.lower().startswith(hi.lower()):
                 await message.channel.send(hi_sayings[random.randrange(0,len(hi_sayings))])
-            File_object.close()
+        File_object.close()
+
     if (message.content.lower() == "I'm sorry".lower()):
         await message.channel.send("That's fine\nI just think I need a little me time\nI just think I need a little free time\nLittle break from the shows and the bus rides")
     if (message.content.lower() == "Damn".lower()):
