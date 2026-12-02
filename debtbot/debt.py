@@ -3,7 +3,7 @@ import json
 import datetime
 from datetime import datetime, timezone
 
-#Good 
+# Returns cents integer value into string value 
 def cents_to_str(val: int):
     if val < 0: 
         return "-" + cents_to_str(-val)
@@ -12,32 +12,37 @@ def cents_to_str(val: int):
         cents = '0' + cents
     return str(val // 100) + '.' + cents
 
+# Log transaction into data with max 20 transactions
 def addhistory(id, history):
     summary[id]['logs'].append(history)
     if len(summary[id]['logs']) > 20:
         summary[id]['logs'].pop(0)
 
+# Return total debt owed from id to targetid
 def getDebt(id,targetid):
     total = 0
     for debt in summary[id]['debts'][targetid]:
         total += summary[id]['debts'][targetid][debt]
     return total
     
-
+# Calculate transaction and incorporate it into debt data
 def transact(creditor, debitor, amount, reason, ctx):
     timenow = datetime.now()
     time = timenow.isoformat(sep=' ', timespec='minutes')
+    # History used to add transaction to logs
     his = {'creditor': creditor, 'debitor': debitor, 'amount': amount, 'reason': reason, 'time': time, 'history': []}
-    #Create debt
+    # Create debt
     if creditor not in summary[debitor]['debts']:
         summary[debitor]['debts'][creditor] = {}
+    # Creates new reason index if it does not already exist (otherwise adds amount to pre-existing reason)
     if reason not in summary[debitor]['debts'][creditor]:
         sum = getDebt(debitor, creditor)
+        # Simply add amount to reason if same sign
         if (sum <= 0 and amount <= 0) or (sum >= 0 and amount >= 0) or amount == 0:
             if amount != 0:
                 summary[debitor]['debts'][creditor][reason] = amount
                 his['history'].append({'creditor': creditor, 'debitor': debitor, 'amount': -amount, 'reason': reason})
-                
+        # If not same sign need to check if amount + sum crosses 0
         else:
             difference = amount
             pop_list = []
@@ -45,33 +50,41 @@ def transact(creditor, debitor, amount, reason, ctx):
                 surplus = difference + summary[debitor]['debts'][creditor][debt]
                 if amount < 0:
                     surplus *= -1
+                # Clear indexed debt as the difference has surplus
                 if surplus >= 0:
                     his['history'].append({'creditor': creditor, 'debitor': debitor, 'amount': summary[debitor]['debts'][creditor][debt], 'reason': debt})
                     difference += summary[debitor]['debts'][creditor][debt]
                     pop_list.append(debt)
+                # Remove the remaining difference from indexed debt
                 else:
                     his['history'].append({'creditor': creditor, 'debitor': debitor, 'amount': -difference, 'reason': debt})
                     summary[debitor]['debts'][creditor][debt] += difference
                     difference = 0
                     break
+            # Remove all debt that was cleared
             for debt in pop_list:
                 summary[debitor]['debts'][creditor].pop(debt)
+            # Add new indexed debt and reason for any surplus
             if difference != 0:
                 summary[debitor]['debts'][creditor][reason] = difference
                 his['history'].append({'creditor': creditor, 'debitor': debitor, 'amount': -difference, 'reason': reason})
 
+    # If reason already exists, can simply add to the current debt of indexed reason
     else: 
         current = summary[debitor]['debts'][creditor][reason]
+        # Check if new reasoned debt crosses 0
         if current > 0 and current + amount <= 0 or current < 0 and current + amount >= 0:
             his['history'].append({'creditor': creditor, 'debitor': debitor, 'amount': current, 'reason': reason})
             summary[debitor]['debts'][creditor].pop(reason)
             transact(creditor, debitor, current+amount, reason, ctx)
             his['history'].append({'creditor': creditor, 'debitor': debitor, 'amount': -(current + amount), 'reason': reason})
+        # If new reasoned debt does not cross 0, can simply add
         else:
             summary[debitor]['debts'][creditor][reason] += amount
             his['history'].append({'creditor': creditor, 'debitor': debitor, 'amount': -amount, 'reason': reason})
     return his
 
+# Grab longest path of debtors owing eachother using recursion
 def longestPath(node, visited):
     if (node in visited and visited[node]):
         return []
@@ -85,7 +98,7 @@ def longestPath(node, visited):
     path.append(node)
     return path
             
-
+# Check if a cycle of money is owed between debtors as this is effectively already paid out between them
 def checkCycles(first, node, visited):
     if (node in visited and visited[node]):
         if node == first:
@@ -102,17 +115,22 @@ def checkCycles(first, node, visited):
         cycle.append(node)
     return cycle
 
+# Checks and removes redundant cycles from debt data and outputs discord message as acknowledgement
 async def cycle(ctx, reason):
     for node in summary:
         visited = {}
         cycles = checkCycles(node, node, visited)
         if len(cycles) > 3:
             cycles.pop()
+
+            # Grab cycle debt value
             lowest = [abs(getDebt(cycles[0], cycles[1])), 0]
             for index in range(0, len(cycles)):
                 if abs(getDebt(cycles[index], cycles[(index+1) % len(cycles)])) < lowest[0]:
                     lowest = [abs(getDebt(cycles[index], cycles[(index+1) % len(cycles)])), index]
             change = getDebt(cycles[lowest[1]], cycles[(lowest[1]+1) % len(cycles)])
+
+            # Remove cycle from debt data
             for index in range(0, len(cycles)):
                 cyclehistory = transact(cycles[(index+1) % len(cycles)], cycles[index], -change, 'Cycle adjustment for {}'.format(reason), ctx)
                 cyclehistory['cycle'] = True
@@ -120,11 +138,11 @@ async def cycle(ctx, reason):
                 cyclehistory = transact(cycles[index], cycles[(index+1) % len(cycles)], +change, 'Cycle adjustment for {}'.format(reason), ctx)
                 cyclehistory['cycle'] = True
                 addhistory(cycles[(index+1) % len(cycles)], cyclehistory)
+
                 person = ctx.bot.get_user(int(cycles[index]))
                 person2 = ctx.bot.get_user(int(cycles[(index+1) % len(cycles)]))
-                await ctx.message.channel.send('{} added {} debt to {} for {}'.format(person, -change, person2, '{} Cycle adjustment'.format(reason)))
+                await ctx.message.channel.send('{} added {} debt to {} for {}'.format(person, cents_to_str(-change), person2, '{} Cycle adjustment'.format(reason)))
 
-    
 summary = {}     
 class Debt(commands.Cog):
     """Commands to for debtbot"""
@@ -168,12 +186,14 @@ class Debt(commands.Cog):
     #     with open("debtbot/debt.json",'r') as save:
     #         summary = json.load(save)
 
+    # Grab total debt to everyone else
     def netDebt(self, id):
         total = 0
         for target in summary[id]['debts']:
             for debt in summary[id]['debts'][target]:
                 total += summary[id]['debts'][target][debt]
         return total
+
 
     @commands.command(description='List of your debts and credits')
     async def report(self, ctx):
@@ -198,6 +218,7 @@ class Debt(commands.Cog):
                         message += '**{}**: ${}\n'.format(target.name,cents_to_str(i * getDebt(authorid, credits)))
             
         await ctx.message.channel.send(message)
+
 
     @commands.command(desription='Detailed list of your debts and credits')
     async def detailedreport(self, ctx):
@@ -226,6 +247,7 @@ class Debt(commands.Cog):
     @commands.command(description='@users {amount} {reason} - @user1, @user2... owes me ${amount} cuz {reason}')
     async def credit(self, ctx, *args):
         """@users {amount} {reason} - @user1, @user2... owes me ${amount} cuz {reason}"""
+        # Parse info from message and end invalid queries
         if ctx.guild.id != 585648966683590657:
             return
         if ctx.message.author.id == 363464372703723520:
@@ -254,10 +276,12 @@ class Debt(commands.Cog):
         if num == len(args)-1:
             await ctx.message.channel.send('No reason given')
             return
+        
         reason = args[num+1]
         for i in range(num+2,len(args)):
                 reason += " " + args[i]
 
+        # Add debt to each mentioned target
         for target in ctx.message.mentions:
             targetid = str(target.id)
             if authorid not in summary:
@@ -270,15 +294,18 @@ class Debt(commands.Cog):
             addhistory(targetid, history)
             await ctx.channel.send('Credited {} ${} from {} for {}'.format(ctx.author.name,cents_to_str(amount),target.name, reason))
 
+        # Check for any redundant cycles
         user = ctx.bot.get_user(int(authorid))
         await cycle(ctx, '{} ({})'.format(reason, user))
         
         with open("debtbot/debt.json",'w') as save:    
             json.dump(summary, save, indent = 4)
 
+    # Basically same as above but divide amount by # of targets + 1 (you)
     @commands.command()
     async def bill(self, ctx, *args):
         """@users {amount} {reason} - Divides bill amongst users **including** yourself"""
+        # Parse info from message and end invalid queries
         if ctx.guild.id != 585648966683590657:
             return
         if ctx.message.author.id == 363464372703723520:
@@ -308,6 +335,7 @@ class Debt(commands.Cog):
         if num == len(args)-1:
             await ctx.message.channel.send('No reason given')
             return
+
         reason = args[num+1]
         for i in range(num+2,len(args)):
                 reason += " " + args[i]
@@ -330,8 +358,10 @@ class Debt(commands.Cog):
         with open("debtbot/debt.json",'w') as save:    
             json.dump(summary, save, indent = 4)
 
+    # Similar to debit but no reason required
     @commands.command(description='@user {amount} - paid off ${amount} to @user')
     async def pay(self, ctx, arg, amount,*,reason=''):
+        # Parse info from message and end invalid queries
         """@user {amount} - paid off ${amount} to @user"""
         if ctx.guild.id != 585648966683590657:
             return
@@ -356,6 +386,7 @@ class Debt(commands.Cog):
         if len(ctx.message.mentions) > 1:
             await ctx.message.channel.send("Too many targets")
             return
+        
         for target in ctx.message.mentions:
             targetid = str(target.id)
             surplus = int(amount)
@@ -364,6 +395,8 @@ class Debt(commands.Cog):
                 summary[authorid] = {'debts': {}, 'logs': []}
             if targetid not in summary:
                 summary[targetid] = {'debts': {}, 'logs': []}
+            
+            # Remove debt with specified reason of payment
             if targetid in summary[authorid]['debts']:
                 if reason in summary[authorid]['debts'][targetid]:
                     if summary[authorid]['debts'][targetid][reason] >= 0:
@@ -374,7 +407,9 @@ class Debt(commands.Cog):
                             extend = True
                         else:
                             history = transact(targetid, authorid, -int(amount), reason, ctx)
-                            history2 = transact(authorid, targetid, int(amount), reason, ctx)               
+                            history2 = transact(authorid, targetid, int(amount), reason, ctx)   
+
+            # Add surplus to credit if overpaid            
             if surplus > 0:
                 historytemp = transact(targetid, authorid, -surplus, 'Overpaid', ctx)
                 historytemp2 = transact(authorid, targetid, surplus, 'Overpaid', ctx)
@@ -387,6 +422,8 @@ class Debt(commands.Cog):
             addhistory(authorid, history)
             addhistory(targetid, history2)
             await ctx.channel.send('Paid {} ${}'.format(target.name,cents_to_str(amount)))
+
+        # Check and remove redundant cycles
         if reason == '':
             p2 = ctx.bot.get_user(int(authorid))
             reason = 'payment by {}'.format(p2)
@@ -398,6 +435,7 @@ class Debt(commands.Cog):
         with open("debtbot/debt.json",'w') as save:
             json.dump(summary, save, indent = 4)
 
+    # Lists log of transaction history
     @commands.command(description='Lists your transaction history')
     async def log(self, ctx):
         """Lists your transaction history"""
@@ -427,7 +465,8 @@ class Debt(commands.Cog):
             await ctx.message.channel.send(s[:1900])
             s = s[1900:]
         await ctx.message.channel.send(s[:-1])
-    
+
+    # Cancel last transaction in log
     @commands.command(description='Cancel your latest transaction in transaction history')
     async def cancel(self, ctx):
         """Cancel your latest transaction in transaction history (non-cycle adjustment)"""
@@ -443,11 +482,14 @@ class Debt(commands.Cog):
         if len(summary[author]['logs']) < 1:
             await ctx.message.channel.send('Nothing to cancel')
             return
+        
         creditor = summary[author]['logs'][idx]['creditor']
         p2 = ctx.bot.get_user(int(creditor))
         val = summary[author]['logs'][idx]['amount']
         reason = summary[author]['logs'][idx]['reason']
         time = summary[author]['logs'][idx]['time']
+
+        # Confirm cancellation
         if val <= 0:
             await ctx.message.channel.send("Are you sure you want to cancel this transaction?\n{}: Credited ${} from {} cuz {} - {} \n".format(idx+1,cents_to_str(-val),p2,reason,time))
         if val > 0:
@@ -465,12 +507,13 @@ class Debt(commands.Cog):
         if response.content.lower() not in ("yes", "y", "yea", "ye", "ya"): # lower() makes everything lowercase to also catch: YeS, YES etc.
             await ctx.message.channel.send("Cancel aborted\n")
             return
-        
+
+        # Reverse transaction by reverting all transactions in that transactions history (ie things that changed because of that transaction such as redundant cycles removed)
         for transactions in reversed(summary[author]['logs'][idx]['history']):
             transact(transactions['creditor'], transactions['debitor'], transactions['amount'], transactions['reason'], ctx)
             transact(transactions['debitor'], transactions['creditor'], -transactions['amount'], transactions['reason'], ctx)
         
-
+        # Remove cancelled transaction from logs history
         for index,logs in enumerate(summary[creditor]['logs']):
             com = summary[author]['logs'][idx]
             if logs['creditor'] == com['debitor'] and logs['debitor'] == com['creditor'] and logs['reason'] == com['reason'] and logs['amount'] == -com['amount'] and logs['time'] == logs['time']:
